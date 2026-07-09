@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pomodoro Timer</title>
+<style>
+  :root {
+    --bg: #FDF6E3;
+    --card: #FFFDF7;
+    --ink: #2E2408;
+    --muted: #8A7A4E;
+    --line: #EAD9A8;
+    --amber: #EF9F27;
+    --amber-deep: #854F0B;
+    --work-bg: #FAEEDA;
+    --work-ink: #854F0B;
+    --break-bg: #FAC775;
+    --break-ink: #633806;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    font-family: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    padding: 24px;
+  }
+
+  .card {
+    width: 100%;
+    max-width: 380px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 20px;
+    padding: 40px 32px 32px;
+    text-align: center;
+    box-shadow: 0 12px 40px rgba(133, 79, 11, 0.08);
+    transition: background 0.15s ease;
+  }
+
+  .phase {
+    display: inline-block;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 6px 16px;
+    border-radius: 999px;
+    background: var(--work-bg);
+    color: var(--work-ink);
+  }
+
+  .time {
+    font-family: "SF Mono", "Consolas", "Menlo", monospace;
+    font-size: 76px;
+    font-weight: 600;
+    line-height: 1.1;
+    margin: 20px 0 6px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+
+  .cycles {
+    font-size: 14px;
+    color: var(--muted);
+    margin-bottom: 32px;
+  }
+
+  .controls {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+  }
+
+  button {
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 600;
+    height: 50px;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: transform 0.08s ease, background 0.15s ease;
+  }
+
+  button:active { transform: scale(0.97); }
+
+  .start {
+    flex: 1;
+    border: none;
+    background: var(--amber);
+    color: var(--amber-deep);
+  }
+  .start:hover { background: #E5941C; }
+
+  .reset {
+    width: 56px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    font-size: 20px;
+  }
+  .reset:hover { background: var(--bg); }
+
+  button:focus-visible {
+    outline: 3px solid rgba(239, 159, 39, 0.5);
+    outline-offset: 2px;
+  }
+
+  .hint {
+    margin-top: 20px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card, button { transition: none; }
+  }
+</style>
+</head>
+<body>
+  <main class="card" id="card">
+    <div class="phase" id="phase">Work</div>
+    <div class="time" id="time" role="timer" aria-live="polite">25:00</div>
+    <div class="cycles" id="cycles">Cycles completed: 0</div>
+    <div class="controls">
+      <button class="start" id="startBtn">Start</button>
+      <button class="reset" id="resetBtn" aria-label="Reset timer" title="Reset">&#8635;</button>
+    </div>
+    <p class="hint">Press space to start or pause</p>
+  </main>
+
+<script>
+(function () {
+  var WORK = 25 * 60;
+  var BREAK = 5 * 60;
+
+  var timeEl = document.getElementById("time");
+  var phaseEl = document.getElementById("phase");
+  var cyclesEl = document.getElementById("cycles");
+  var startBtn = document.getElementById("startBtn");
+  var resetBtn = document.getElementById("resetBtn");
+  var card = document.getElementById("card");
+
+  var isWork = true;
+  var running = false;
+  var cycles = 0;
+  var remaining = WORK;
+  var endAt = 0;
+  var ticker = null;
+  var audioCtx = null;
+
+  function fmt(sec) {
+    var m = Math.floor(sec / 60);
+    var s = sec % 60;
+    return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
+  }
+
+  function paintPhase() {
+    if (isWork) {
+      phaseEl.textContent = "Work";
+      phaseEl.style.background = "var(--work-bg)";
+      phaseEl.style.color = "var(--work-ink)";
+    } else {
+      phaseEl.textContent = "Break";
+      phaseEl.style.background = "var(--break-bg)";
+      phaseEl.style.color = "var(--break-ink)";
+    }
+  }
+
+  function render() {
+    timeEl.textContent = fmt(remaining);
+    document.title = fmt(remaining) + " \u2014 " + (isWork ? "Work" : "Break");
+    cyclesEl.textContent = "Cycles completed: " + cycles;
+    paintPhase();
+  }
+
+  function beep() {
+    try {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      var t0 = audioCtx.currentTime;
+      [0, 0.28, 0.56].forEach(function (offset) {
+        var osc = audioCtx.createOscillator();
+        var gain = audioCtx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = 880;
+        gain.gain.setValueAtTime(0.0001, t0 + offset);
+        gain.gain.exponentialRampToValueAtTime(0.4, t0 + offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + offset + 0.22);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start(t0 + offset);
+        osc.stop(t0 + offset + 0.24);
+      });
+    } catch (e) {}
+  }
+
+  function flash() {
+    card.style.background = "var(--break-bg)";
+    setTimeout(function () { card.style.background = "var(--card)"; }, 450);
+  }
+
+  function switchPhase() {
+    if (isWork) cycles += 1;
+    isWork = !isWork;
+    remaining = isWork ? WORK : BREAK;
+    endAt = Date.now() + remaining * 1000;
+    beep();
+    flash();
+    render();
+  }
+
+  function tick() {
+    remaining = Math.max(0, Math.round((endAt - Date.now()) / 1000));
+    if (remaining <= 0) {
+      switchPhase();
+      return;
+    }
+    render();
+  }
+
+  function start() {
+    running = true;
+    startBtn.textContent = "Pause";
+    endAt = Date.now() + remaining * 1000;
+    ticker = setInterval(tick, 250);
+  }
+
+  function pause() {
+    running = false;
+    startBtn.textContent = "Start";
+    clearInterval(ticker);
+  }
+
+  function reset() {
+    pause();
+    isWork = true;
+    cycles = 0;
+    remaining = WORK;
+    render();
+  }
+
+  function toggle() {
+    running ? pause() : start();
+  }
+
+  startBtn.addEventListener("click", toggle);
+  resetBtn.addEventListener("click", reset);
+
+  document.addEventListener("keydown", function (e) {
+    if (e.code === "Space" || e.key === " ") {
+      e.preventDefault();
+      toggle();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
